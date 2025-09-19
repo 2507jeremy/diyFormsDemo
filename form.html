@@ -1,0 +1,281 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Dynamic Feedback Form</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <style> body { font-family: 'Inter', sans-serif; } </style>
+</head>
+<body class="bg-gray-50 flex items-center justify-center min-h-screen py-12">
+
+    <div class="w-full max-w-2xl mx-auto p-4 sm:p-8 text-center">
+        <header class="mb-12">
+            <img src="logo.png" alt="Company Logo" class="mx-auto h-8 w-auto">
+        </header>
+
+        <main id="form-container">
+            <form id="feedbackForm">
+                <div id="question-placeholder">
+                    <p id="loading-message" class="text-xl text-gray-600">Loading form...</p>
+                </div>
+
+                <div id="navigation-container" class="mt-12 hidden">
+                     <button type="button" id="next-btn" class="bg-blue-500 text-white font-semibold px-8 py-3 rounded-lg hover:bg-blue-600 transition">Next question</button>
+                     <button type="submit" id="done-btn" class="bg-blue-500 text-white font-semibold px-12 py-3 rounded-lg hover:bg-blue-600 transition hidden">Done</button>
+                     <div class="mt-4">
+                        <button type="button" id="prev-btn" class="text-sm text-gray-500 hover:text-gray-700 hidden">Previous question</button>
+                     </div>
+                </div>
+            </form>
+        </main>
+        
+        <div id="thank-you-message" class="hidden">
+            <h2 class="text-3xl text-gray-800">Thanks, we really appreciate your feedback.</h2>
+        </div>
+
+        <footer class="mt-20 text-sm text-gray-400">
+            Powered by Infobip
+        </footer>
+    </div>
+
+    <script>
+        document.addEventListener('DOMContentLoaded', async function () {
+            // --- DOM ELEMENTS ---
+            const formContainer = document.getElementById('form-container');
+            const questionPlaceholder = document.getElementById('question-placeholder');
+            const loadingMessage = document.getElementById('loading-message');
+            const navigationContainer = document.getElementById('navigation-container');
+            const nextBtn = document.getElementById('next-btn');
+            const prevBtn = document.getElementById('prev-btn');
+            const doneBtn = document.getElementById('done-btn');
+            const form = document.getElementById('feedbackForm');
+
+            // --- STATE MANAGEMENT ---
+            let currentStep = 0;
+            let formElements = [];
+            const collectedData = {};
+            
+            // --- URL PARAMS ---
+            const urlParams = new URLSearchParams(window.location.search);
+            const email = urlParams.get('email');
+            const formId = urlParams.get('formId');
+            const apiKey = urlParams.get('apiKey');
+            const baseUrlParam = urlParams.get('baseUrl');
+
+            // --- API & SUBMISSION CONFIG ---
+            const BASE_API_URL = baseUrlParam || 'https://api.infobip.com';
+
+            // --- INITIALIZATION ---
+            await fetchAndBuildForm();
+
+            // --- EVENT LISTENERS ---
+            nextBtn.addEventListener('click', () => navigateTo(currentStep + 1));
+            prevBtn.addEventListener('click', () => navigateTo(currentStep - 1));
+            form.addEventListener('submit', handleFormSubmission);
+            
+            // --- CORE FUNCTIONS ---
+
+            async function incrementViewCount() {
+                try {
+                    const response = await fetch(`${BASE_API_URL}/forms/1/forms/${formId}/views`, {
+                        method: 'POST',
+                        headers: { 'Authorization': `App ${apiKey}` }
+                    });
+                    if (response.ok) {
+                        console.log("Form view count incremented successfully.");
+                    } else {
+                        console.warn("Could not increment form view count. Status:", response.status);
+                    }
+                } catch (error) {
+                    // This is a non-critical error, so we just log it and continue.
+                    console.error("Error incrementing view count:", error);
+                }
+            }
+
+            async function fetchAndBuildForm() {
+                if (!formId || !apiKey) {
+                    showError("Form ID or API Key is missing. Please go back and provide them.");
+                    return;
+                }
+                try {
+                    const response = await fetch(`${BASE_API_URL}/forms/1/forms/${formId}`, {
+                        method: 'GET',
+                        headers: { 'Authorization': `App ${apiKey}`, 'Accept': 'application/json' }
+                    });
+                    if (!response.ok) throw new Error(`API Error: ${response.status} - Invalid Form ID or API Key.`);
+                    
+                    const formDefinition = await response.json();
+                    
+                    await incrementViewCount(); // Increment view count after successful form load.
+
+                    formElements = formDefinition.elements.filter(el => !el.isHidden && el.component !== 'SUBMIT_BUTTON');
+                    
+                    if (formElements.length === 0) {
+                        showError("This form has no questions to display.");
+                        return;
+                    }
+                    loadingMessage.classList.add('hidden');
+                    navigationContainer.classList.remove('hidden');
+                    renderQuestion(currentStep);
+                } catch (error) {
+                    console.error('Failed to fetch form:', error);
+                    showError(error.message);
+                }
+            }
+
+            function renderQuestion(index) {
+                const element = formElements[index];
+                if (!element) return;
+
+                let inputHtml = '';
+                const previousValue = collectedData[element.fieldId];
+                const commonInputClasses = "w-full max-w-lg mx-auto p-3 border-2 border-gray-200 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition";
+                const component = element.component.toUpperCase(); // Normalize component name to uppercase
+
+                switch (component) {
+                    case 'RADIOBUTTON':
+                        const radioOptions = element.options.map(option => `
+                            <div class="flex items-center">
+                                <input type="radio" id="${element.fieldId}-${option.value}" name="${element.fieldId}" value="${option.value}" class="h-4 w-4 text-blue-600 border-gray-300 focus:ring-blue-500" ${previousValue === option.value ? 'checked' : ''} ${element.isRequired ? 'required' : ''}>
+                                <label for="${element.fieldId}-${option.value}" class="ml-3 block text-md text-gray-700">${option.name}</label>
+                            </div>`).join('');
+                        inputHtml = `<div class="flex justify-center space-x-8 my-4">${radioOptions}</div>`;
+                        break;
+                    case 'CHECKBOX_GROUP':
+                        const checkOptions = element.options.map(option => `
+                             <div class="flex items-center">
+                                <input type="checkbox" id="${element.fieldId}-${option.value}" name="${element.fieldId}" value="${option.value}" class="h-4 w-4 text-blue-600 border-gray-300 rounded focus:ring-blue-500" ${Array.isArray(previousValue) && previousValue.includes(option.value) ? 'checked' : ''}>
+                                <label for="${element.fieldId}-${option.value}" class="ml-3 block text-md text-gray-700">${option.name}</label>
+                            </div>`).join('');
+                        inputHtml = `<div class="flex flex-col items-center space-y-4 my-4">${checkOptions}</div>`;
+                        break;
+                    case 'CHECKBOX':
+                        inputHtml = `
+                            <div class="flex justify-center items-center">
+                                <input type="checkbox" id="${element.fieldId}" name="${element.fieldId}" class="h-5 w-5 text-blue-600 border-gray-300 rounded focus:ring-blue-500" ${previousValue ? 'checked' : ''}>
+                                <label for="${element.fieldId}" class="ml-3 block text-md text-gray-700">${element.label}</label>
+                            </div>`;
+                        element.label = '';
+                        break;
+                    case 'DROPDOWN':
+                        const dropdownOptions = element.options.map(option => `<option value="${option.value}" ${previousValue === option.value ? 'selected' : ''}>${option.name}</option>`).join('');
+                        inputHtml = `<select id="${element.fieldId}" name="${element.fieldId}" class="${commonInputClasses}">${dropdownOptions}</select>`;
+                        break;
+                    case 'TEXTAREA':
+                        inputHtml = `<textarea id="${element.fieldId}" name="${element.fieldId}" rows="5" class="${commonInputClasses}" placeholder="${element.placeholder || ''}" ${element.isRequired ? 'required' : ''}>${previousValue || ''}</textarea>`;
+                        break;
+                    case 'EMAIL':
+                        inputHtml = `<input type="email" id="${element.fieldId}" name="${element.fieldId}" class="${commonInputClasses}" value="${previousValue || ''}" placeholder="${element.placeholder || ''}" ${element.isRequired ? 'required' : ''}>`;
+                        break;
+                    case 'DATE':
+                        inputHtml = `<input type="date" id="${element.fieldId}" name="${element.fieldId}" class="${commonInputClasses}" value="${previousValue || ''}" ${element.isRequired ? 'required' : ''}>`;
+                        break;
+                    case 'DATETIME':
+                        inputHtml = `<input type="datetime-local" id="${element.fieldId}" name="${element.fieldId}" class="${commonInputClasses}" value="${previousValue || ''}" ${element.isRequired ? 'required' : ''}>`;
+                        break;
+                    case 'NUMBER':
+                        inputHtml = `<input type="number" id="${element.fieldId}" name="${element.fieldId}" class="${commonInputClasses}" value="${previousValue || ''}" placeholder="${element.placeholder || ''}" ${element.isRequired ? 'required' : ''}>`;
+                        break;
+                    case 'MSISDN':
+                        inputHtml = `<input type="tel" id="${element.fieldId}" name="${element.fieldId}" class="${commonInputClasses}" value="${previousValue || ''}" placeholder="${element.placeholder || ''}" ${element.isRequired ? 'required' : ''}>`;
+                        break;
+                    case 'TEXT':
+                    default:
+                         inputHtml = `<input type="text" id="${element.fieldId}" name="${element.fieldId}" class="${commonInputClasses}" value="${previousValue || ''}" placeholder="${element.placeholder || ''}" ${element.isRequired ? 'required' : ''}>`;
+                        break;
+                }
+                questionPlaceholder.innerHTML = `
+                    <div class="question-step" data-step="${index}">
+                        <h2 class="text-2xl text-gray-800 mb-4">${element.label}</h2>
+                        ${inputHtml}
+                    </div>`;
+                updateNavigation();
+            }
+
+            function navigateTo(stepIndex) {
+                saveCurrentAnswer();
+                currentStep = stepIndex;
+                renderQuestion(currentStep);
+            }
+
+            function saveCurrentAnswer() {
+                const element = formElements[currentStep];
+                if (!element) return;
+                const component = element.component.toUpperCase(); // Normalize component name
+                
+                switch(component) {
+                    case 'RADIOBUTTON':
+                        const selectedRadio = document.querySelector(`input[name="${element.fieldId}"]:checked`);
+                        collectedData[element.fieldId] = selectedRadio ? selectedRadio.value : null;
+                        break;
+                    case 'CHECKBOXES':
+                        const checkedBoxes = document.querySelectorAll(`input[name="${element.fieldId}"]:checked`);
+                        collectedData[element.fieldId] = Array.from(checkedBoxes).map(cb => cb.value);
+                        break;
+                    case 'CHECKBOX':
+                        const checkbox = document.getElementById(element.fieldId);
+                        collectedData[element.fieldId] = checkbox ? checkbox.checked : false;
+                        break;
+                    default:
+                        const inputField = document.getElementById(element.fieldId);
+                        if (inputField) collectedData[element.fieldId] = inputField.value;
+                        break;
+                }
+            }
+            
+            function updateNavigation() {
+                prevBtn.classList.toggle('hidden', currentStep === 0);
+                const isLastStep = currentStep === formElements.length - 1;
+                nextBtn.classList.toggle('hidden', isLastStep);
+                doneBtn.classList.toggle('hidden', !isLastStep);
+            }
+
+            async function handleFormSubmission(e) {
+                e.preventDefault();
+                saveCurrentAnswer();
+                doneBtn.disabled = true;
+                doneBtn.textContent = 'Submitting...';
+                if (email) collectedData.email = email;
+                
+                const finalSubmitUrl = `${BASE_API_URL}/forms/1/forms/${formId}/data`;
+                try {
+                    const response = await fetch(finalSubmitUrl, {
+                        method: 'POST',
+                        headers: { 
+                            'Authorization': `App ${apiKey}`, 
+                            'Content-Type': 'application/json',
+                            'ib-submission-source': 'demo_website',
+                            'ib-submission-form-campaign': 'demo_survey_2025' },
+                        body: JSON.stringify(collectedData),
+                    });
+                    if (response.ok) {
+                        console.log('Submission successful:', await response.json());
+                        showThankYouMessage();
+                    } else {
+                        throw new Error(`Server responded with status: ${response.status}`);
+                    }
+                } catch (error) {
+                    console.error('Submission failed:', error);
+                    alert('Sorry, there was an issue submitting your feedback. Please try again.');
+                    doneBtn.disabled = false;
+                    doneBtn.textContent = 'Done';
+                }
+            }
+
+            function showThankYouMessage() {
+                formContainer.classList.add('hidden');
+                document.getElementById('thank-you-message').classList.remove('hidden');
+            }
+
+            function showError(message) {
+                loadingMessage.classList.remove('hidden');
+                loadingMessage.textContent = message;
+                loadingMessage.style.color = 'red';
+                navigationContainer.classList.add('hidden');
+            }
+        });
+    </script>
+</body>
+</html>
